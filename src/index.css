@@ -127,6 +127,12 @@ body {
   list-style: disc;
 }
 
+.legal-prose ol {
+  margin-bottom: 1rem;
+  padding-left: 1.25rem;
+  list-style: decimal;
+}
+
 .legal-prose li {
   margin-bottom: 0.35rem;
 }

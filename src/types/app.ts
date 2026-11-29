@@ -44,3 +44,18 @@ export interface SiteConfig {
   logo: string
   testingContactEmail: string
 }
+
+export type LegalPageType = 'privacy' | 'account-deletion'
+
+export interface LegalPageItem {
+  id: string
+  projectSlug: string
+  appName: string
+  type: LegalPageType
+  title: string
+  subtitle?: string
+  effectiveDate?: string
+  lastUpdated: string
+  markdown: string
+  updatedAt?: string
+}

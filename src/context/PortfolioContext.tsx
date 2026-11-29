@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useEffect, useState } from 'react'
-import type { App, AppIcon, AppStatus, SiteConfig } from '../types/app'
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import type { App, AppIcon, AppStatus, LegalPageItem, SiteConfig } from '../types/app'
 import { apps as defaultApps } from '../data/apps'
 import { siteConfig as defaultSiteConfig } from '../data/site'
 import { db, subscribeToDoc } from '../lib/firebase'
@@ -7,6 +7,7 @@ import { db, subscribeToDoc } from '../lib/firebase'
 export interface PortfolioContextType {
   apps: App[]
   siteConfig: SiteConfig
+  legalPages: LegalPageItem[]
   isLoading: boolean
   isFirebaseConnected: boolean
 }
@@ -14,6 +15,7 @@ export interface PortfolioContextType {
 const PortfolioContext = createContext<PortfolioContextType>({
   apps: defaultApps,
   siteConfig: defaultSiteConfig,
+  legalPages: [],
   isLoading: false,
   isFirebaseConnected: false,
 })
@@ -225,9 +227,15 @@ function mergeProjectsWithApps(baseApps: App[], projects: FirestoreProjectItem[]
   return [...updatedApps, ...appendedApps]
 }
 
+interface FirestoreLegalDoc {
+  items?: LegalPageItem[]
+  updatedAt?: string
+}
+
 export function PortfolioProvider({ children }: { children: React.ReactNode }) {
   const [apps, setApps] = useState<App[]>(defaultApps)
   const [siteConfig, setSiteConfig] = useState<SiteConfig>(defaultSiteConfig)
+  const [legalPages, setLegalPages] = useState<LegalPageItem[]>([])
   const [isLoading, setIsLoading] = useState<boolean>(Boolean(db))
   const [isFirebaseConnected, setIsFirebaseConnected] = useState<boolean>(Boolean(db))
 
@@ -285,18 +293,51 @@ export function PortfolioProvider({ children }: { children: React.ReactNode }) {
       defaultSiteConfig as any
     )
 
+    // 4. Subscribe to /portfolio/legal for dynamic Privacy Policy & Account Deletion pages
+    const unsubLegal = subscribeToDoc<FirestoreLegalDoc>(
+      'legal',
+      (legalDoc) => {
+        if (legalDoc && Array.isArray(legalDoc.items)) {
+          setLegalPages(legalDoc.items)
+        }
+      },
+      { items: [] }
+    )
+
     return () => {
       unsubApps()
       unsubProjects()
       unsubSite()
+      unsubLegal()
     }
   }, [])
+
+  // Enrich apps with dynamic privacyUrl from legalPages if not already set
+  const enrichedApps = useMemo(() => {
+    if (legalPages.length === 0) return apps
+    return apps.map((app) => {
+      const matchingPrivacy = legalPages.find(
+        (l) =>
+          l.type === 'privacy' &&
+          (l.projectSlug.toLowerCase() === app.id.toLowerCase() ||
+            l.appName.toLowerCase() === app.name.toLowerCase())
+      )
+      if (matchingPrivacy && !app.privacyUrl) {
+        return {
+          ...app,
+          privacyUrl: `/${matchingPrivacy.projectSlug}/privacy`,
+        }
+      }
+      return app
+    })
+  }, [apps, legalPages])
 
   return (
     <PortfolioContext.Provider
       value={{
-        apps,
+        apps: enrichedApps,
         siteConfig,
+        legalPages,
         isLoading,
         isFirebaseConnected,
       }}
