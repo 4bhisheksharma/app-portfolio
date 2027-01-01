@@ -1,6 +1,8 @@
 import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
 import {
   getFirestore,
+  collection,
+  addDoc,
   doc,
   getDoc,
   onSnapshot,
@@ -110,4 +112,32 @@ export function subscribeToDoc<T>(
       onData(fallback);
     }
   );
+}
+
+// ---------------------------------------------------------------------------
+// Closed Testing Access Request Submission
+// ---------------------------------------------------------------------------
+
+export interface TesterRequestPayload {
+  name: string;
+  email: string;
+  appId: string;
+  appName: string;
+  playStoreUrl?: string;
+}
+
+export async function saveTesterRequestToFirestore(
+  payload: TesterRequestPayload
+): Promise<boolean> {
+  if (!db) return false;
+  await addDoc(collection(db, "tester_requests"), {
+    name: payload.name.trim(),
+    email: payload.email.trim(),
+    appId: payload.appId,
+    appName: payload.appName,
+    playStoreUrl: payload.playStoreUrl || "",
+    status: "pending",
+    createdAt: new Date().toISOString(),
+  });
+  return true;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { App } from '../../types/app'
 import { usePortfolioData } from '../../context/PortfolioContext'
+import { saveTesterRequestToFirestore } from '../../lib/firebase'
 
 export interface ClosedTestingModalProps {
   app: App
@@ -37,34 +38,66 @@ export function ClosedTestingModal({ app, open, onClose }: ClosedTestingModalPro
     event.preventDefault()
     setFormState('submitting')
 
-    try {
-      const response = await fetch(
-        `https://formsubmit.co/ajax/${siteConfig.testingContactEmail}`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({
-            name,
-            email,
-            app: app.name,
-            appId: app.id,
-            playStoreUrl: app.playStoreUrl || '',
-            _subject: `${app.name}: Closed Testing Interest`,
-            _template: 'table',
-            message: `${name} (${email}) is interested in early/closed testing for ${app.name}.`,
-          }),
+    const trimmedName = name.trim()
+    const trimmedEmail = email.trim()
+
+    // 1. Save directly to Cloud Firestore (reliable, no CORS/adblocker issues)
+    const firestorePromise = saveTesterRequestToFirestore({
+      name: trimmedName,
+      email: trimmedEmail,
+      appId: app.id,
+      appName: app.name,
+      playStoreUrl: app.playStoreUrl,
+    })
+
+    // 2. Also notify via FormSubmit.co using FormData (avoids CORS preflight failure)
+    const formData = new FormData()
+    formData.append('name', trimmedName)
+    formData.append('email', trimmedEmail)
+    formData.append('app', app.name)
+    formData.append('appId', app.id)
+    formData.append('playStoreUrl', app.playStoreUrl || '')
+    formData.append('_subject', `${app.name}: Closed Testing Interest`)
+    formData.append('_template', 'table')
+    formData.append('_captcha', 'false')
+    formData.append(
+      'message',
+      `${trimmedName} (${trimmedEmail}) is interested in early/closed testing for ${app.name}.`,
+    )
+
+    const formSubmitPromise = fetch(
+      `https://formsubmit.co/ajax/${encodeURIComponent(siteConfig.testingContactEmail)}`,
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
         },
-      )
+        body: formData,
+      },
+    ).then(async (res) => {
+      if (!res.ok) throw new Error(`FormSubmit HTTP ${res.status}`)
+      const data = await res.json().catch(() => null)
+      if (data && (data.success === false || data.success === 'false')) {
+        throw new Error(data.message || 'FormSubmit rejected')
+      }
+      return true
+    })
 
-      if (!response.ok) throw new Error('Submit failed')
+    const [firestoreResult, formSubmitResult] = await Promise.allSettled([
+      firestorePromise,
+      formSubmitPromise,
+    ])
 
+    const savedToFirestore =
+      firestoreResult.status === 'fulfilled' && firestoreResult.value === true
+    const sentViaFormSubmit =
+      formSubmitResult.status === 'fulfilled' && formSubmitResult.value === true
+
+    if (savedToFirestore || sentViaFormSubmit) {
       setFormState('success')
       setName('')
       setEmail('')
-    } catch {
+    } else {
       setFormState('error')
     }
   }
@@ -195,12 +228,16 @@ export function ClosedTestingModal({ app, open, onClose }: ClosedTestingModalPro
 
             {formState === 'error' && (
               <p className="text-sm text-rose-300">
-                Something went wrong. Please try again or email{' '}
+                Something went wrong. Please try again or{' '}
                 <a
-                  href={`mailto:${siteConfig.testingContactEmail}`}
+                  href={`mailto:${siteConfig.testingContactEmail}?subject=${encodeURIComponent(
+                    `${app.name}: Closed Testing Interest`,
+                  )}&body=${encodeURIComponent(
+                    `Hi,\n\nI would like to join closed testing for ${app.name}.\n\nName: ${name}\nGoogle Play Email: ${email}\n`,
+                  )}`}
                   className="underline underline-offset-2"
                 >
-                  {siteConfig.testingContactEmail}
+                  email {siteConfig.testingContactEmail}
                 </a>
                 .
               </p>
